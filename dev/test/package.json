@@ -1,0 +1,11 @@
+{
+  "name": "outgunned-companion-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs",
+    "rules": "firebase emulators:exec --only firestore --project demo-og \"node rules.test.mjs\"",
+    "e2e": "firebase emulators:exec --only firestore,auth --project demo-og \"node e2e.mjs\""
+  },
+  "devDependencies": { "firebase-tools": "^13", "@firebase/rules-unit-testing": "^5", "firebase": "^12", "jsdom": "^24" }
+}

@@ -1,0 +1,82 @@
+rules_version = '2';
+// Security rules for the Outgunned Companion (Director app and player app).
+// Paste this whole file into Firebase console → Firestore Database → Rules, then press Publish.
+// These rules are what keep the Director's secrets from players: secret/ documents go only to the Director.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Google or email + password accounts only.
+    function signedIn() { return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+
+    // Each account's list of campaigns, so it follows the person to any device.
+    match /og_users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    // Room codes: a code points to one campaign. Anyone signed in can look up a code; nobody can list them.
+    match /og_codes/{code} {
+      allow get: if signedIn();
+      allow list, update: if false;
+      allow create: if signedIn() && request.resource.data.gm == request.auth.uid
+                    && get(/databases/$(database)/documents/og_tables/$(request.resource.data.table)).data.gm == request.auth.uid;
+      allow delete: if signedIn() && resource.data.gm == request.auth.uid;
+    }
+
+    match /og_tables/{tid} {
+      function T() { return get(/databases/$(database)/documents/og_tables/$(tid)).data; }
+      function isGM() { return signedIn() && T().gm == request.auth.uid; }
+      function isMember() {
+        return signedIn() && (isGM() || exists(/databases/$(database)/documents/og_tables/$(tid)/members/$(request.auth.uid)));
+      }
+
+      // The campaign document holds only what players may see.
+      allow get: if isMember();
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.gm == request.auth.uid;
+      allow update: if signedIn() && resource.data.gm == request.auth.uid && request.resource.data.gm == resource.data.gm;
+      allow delete: if signedIn() && resource.data.gm == request.auth.uid;
+
+      // Director only: Weak Spots, Heat events, Right hand, hidden Flaws, Director Notes, Enemies, Fight, Chase.
+      match /secret/{doc} {
+        allow read, write: if isGM();
+      }
+
+      // Shared board players can edit: Weak Spots they found, clues, Shots, the Heroes' Ride, Plan B.
+      match /board/{doc} {
+        allow read, create, update: if isMember();
+        allow delete: if isGM();
+      }
+
+      // People in the campaign. Anyone with the room code can join while the Director lets new players in.
+      match /members/{memberId} {
+        allow read: if isMember();
+        allow create: if signedIn() && request.auth.uid == memberId
+                      && (isGM() || (T().open == true && T().closed != true))
+                      && request.resource.data.keys().hasOnly(['name', 'joined'])
+                      && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+        allow update: if signedIn() && request.auth.uid == memberId
+                      && request.resource.data.keys().hasOnly(['name', 'joined'])
+                      && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+        allow delete: if signedIn() && (request.auth.uid == memberId || isGM());
+      }
+
+      // Heroes. Everyone in the campaign sees them; players change only their own; the Director changes all and hands them out.
+      match /heroes/{heroId} {
+        allow read: if isMember();
+        allow create: if isGM() || (isMember() && request.resource.data.owner == request.auth.uid);
+        allow update: if isGM() || (isMember() && resource.data.owner == request.auth.uid
+                                     && request.resource.data.owner == request.auth.uid);
+        allow delete: if isGM() || (isMember() && resource.data.owner == request.auth.uid);
+      }
+
+      // Shared roll log.
+      match /rolls/{rollId} {
+        allow read: if isMember();
+        allow create: if isMember() && request.resource.data.by == request.auth.uid
+                      && request.resource.data.text is string && request.resource.data.text.size() <= 500
+                      && request.resource.data.who is string && request.resource.data.who.size() <= 80;
+        allow delete: if isGM();
+      }
+    }
+  }
+}
